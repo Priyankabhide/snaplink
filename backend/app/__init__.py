@@ -51,10 +51,12 @@ def _register_blueprints(app: Flask) -> None:
     from app.api.health import blp as health_blp
     from app.api.links import blp as links_blp
     from app.api.redirect import bp as redirect_bp
+    from app.api.rules import blp as rules_blp
 
     rest_api.register_blueprint(health_blp)
     rest_api.register_blueprint(auth_blp)
     rest_api.register_blueprint(links_blp)
+    rest_api.register_blueprint(rules_blp)
 
     # Registered on the app, not on rest_api: the public redirect is served to
     # browsers and is intentionally kept out of the OpenAPI spec. It is last so

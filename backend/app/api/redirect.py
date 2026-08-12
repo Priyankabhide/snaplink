@@ -4,18 +4,28 @@ A plain Flask blueprint, not a flask-smorest one, and so deliberately absent
 from the OpenAPI spec: the dashboard never calls this, browsers do. Keeping it
 out means it never appears in the generated frontend types.
 
-Rule evaluation and click recording arrive in step 4 — this is the plain
-default_url redirect plus the guards.
+The hot path, in order:
+
+1. load the link and its rules  (Redis caching lands in step 6)
+2. guards: inactive → 410 · expired → 410 · blocked → 403 interstitial
+3. build the visitor context: UA → device/os, country header, Referer host, now
+4. evaluate rules in priority order — FIRST MATCH WINS, else default_url
+5. record the click, fire-and-forget, never blocking or failing the redirect
+6. 302 + Location + Cache-Control: no-store, private
 """
 
 from datetime import UTC, datetime
 
-from flask import Blueprint, Response, abort, redirect, render_template_string
+from flask import Blueprint, Response, abort, redirect, render_template_string, request
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models import Link
 from app.models.link import SAFETY_BLOCKED
+from app.services.clicks import record_click
+from app.services.router import resolve_destination
+from app.services.visitor import build_visitor_context
 
 bp = Blueprint("redirect", __name__)
 
@@ -32,7 +42,11 @@ you there.</p>
 
 @bp.get("/<string:code>")
 def follow(code: str) -> Response:
-    link = db.session.scalar(select(Link).where(Link.code == code))
+    # selectinload so the rules arrive in one extra query rather than one per
+    # rule. Step 6 replaces this whole read with a single Redis GET.
+    link = db.session.scalar(
+        select(Link).where(Link.code == code).options(selectinload(Link.rules))
+    )
 
     if link is None:
         abort(404)
@@ -52,10 +66,17 @@ def follow(code: str) -> Response:
             render_template_string(_INTERSTITIAL, code=code), status=403, mimetype="text/html"
         )
 
+    visitor = build_visitor_context(request)
+    destination, rule_id = resolve_destination(link.default_url, link.rules, visitor)
+
+    # Fire-and-forget: record_click swallows and logs its own failures, so a
+    # broken analytics write can never turn into a failed redirect.
+    record_click(link.id, rule_id, visitor, request)
+
     # 302, never 301. The destination is dynamic: a 301 is cached by the browser
     # indefinitely, so the first visitor's outcome would be pinned for them and
     # later changes to the link or its rules would have no effect. no-store keeps
     # every visit a real decision.
-    response = redirect(link.default_url, code=302)
+    response = redirect(destination, code=302)
     response.headers["Cache-Control"] = "no-store, private"
     return response

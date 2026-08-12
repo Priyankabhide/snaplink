@@ -42,6 +42,14 @@ class BaseConfig:
     SHORT_DOMAIN = os.environ.get("SHORT_DOMAIN", "http://localhost:5000")
     CORS_ORIGINS = [o for o in os.environ.get("CORS_ORIGINS", "").split(",") if o]
 
+    # --- Geo ---
+    # Whether to honour the X-Debug-Country request header. Off by default and an
+    # explicit flag rather than something derived from DEBUG: `flask run` without
+    # --debug resets app.config["DEBUG"] to False, so inferring it silently broke
+    # country routing in local development. In production, trusting a
+    # client-supplied header would let any visitor choose which rule they hit.
+    TRUST_DEBUG_COUNTRY_HEADER = False
+
     # --- Privacy ---
     IP_HASH_SALT = os.environ.get("IP_HASH_SALT", "")
     CLICK_RETENTION_DAYS = _int_env("CLICK_RETENTION_DAYS", 90)
@@ -65,10 +73,13 @@ class BaseConfig:
 
 class DevConfig(BaseConfig):
     DEBUG = True
+    # Lets you exercise country rules locally with `curl -H 'X-Debug-Country: IN'`.
+    TRUST_DEBUG_COUNTRY_HEADER = True
 
 
 class TestConfig(BaseConfig):
     TESTING = True
+    TRUST_DEBUG_COUNTRY_HEADER = True
     SQLALCHEMY_DATABASE_URI = os.environ.get("TEST_DATABASE_URL", "")
     # Rate limiting off in tests: it is stateful across cases and would make
     # unrelated assertions flaky. It gets its own dedicated tests instead.
