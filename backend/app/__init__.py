@@ -11,6 +11,7 @@ from flask_cors import CORS
 
 from app.config import BaseConfig, resolve_config
 from app.extensions import db, jwt, limiter, migrate, redis_ext, rest_api
+from app.jwt_hooks import register_jwt_hooks
 
 
 def create_app(config: type[BaseConfig] | None = None) -> Flask:
@@ -33,7 +34,10 @@ def _register_extensions(app: Flask) -> None:
     from app import models  # noqa: F401
 
     migrate.init_app(app, db)
+
     jwt.init_app(app)
+    register_jwt_hooks()
+
     limiter.init_app(app)
     redis_ext.init_app(app)
     rest_api.init_app(app)
@@ -43,9 +47,11 @@ def _register_extensions(app: Flask) -> None:
 
 
 def _register_blueprints(app: Flask) -> None:
+    from app.api.auth import blp as auth_blp
     from app.api.health import blp as health_blp
 
     rest_api.register_blueprint(health_blp)
+    rest_api.register_blueprint(auth_blp)
 
 
 def _register_shell_context(app: Flask) -> None:

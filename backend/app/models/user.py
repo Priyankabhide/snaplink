@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import db
+from app.security import hash_password, verify_password
 
 if TYPE_CHECKING:
     from app.models.link import Link
@@ -30,6 +31,12 @@ class User(db.Model):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    def set_password(self, password: str) -> None:
+        self.password_hash = hash_password(password)
+
+    def check_password(self, password: str) -> bool:
+        return verify_password(self.password_hash, password)
 
     def __repr__(self) -> str:
         return f"<User {self.id} {self.email}>"
