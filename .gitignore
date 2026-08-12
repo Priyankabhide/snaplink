@@ -20,3 +20,7 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+
+# Working notes — local context for cross-session continuity, not product.
+# This repo is public; the log is scaffolding and stays out of it.
+docs/session-log.md

@@ -8,6 +8,14 @@ exclude = [".venv", "migrations"]
 select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["S101"]  # assert is fine in tests
 
+[tool.ruff.lint.per-file-ignores]
+# Fake credentials in fixtures are not secrets. Scoped to tests so the rule
+# still protects application code.
+"tests/**" = ["S105", "S106", "S107"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Puts backend/ on sys.path so tests can `from app import create_app`
+# without installing the package.
+pythonpath = ["."]
 addopts = "-q --cov=app --cov-report=term-missing"
