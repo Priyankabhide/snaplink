@@ -49,9 +49,17 @@ def _register_extensions(app: Flask) -> None:
 def _register_blueprints(app: Flask) -> None:
     from app.api.auth import blp as auth_blp
     from app.api.health import blp as health_blp
+    from app.api.links import blp as links_blp
+    from app.api.redirect import bp as redirect_bp
 
     rest_api.register_blueprint(health_blp)
     rest_api.register_blueprint(auth_blp)
+    rest_api.register_blueprint(links_blp)
+
+    # Registered on the app, not on rest_api: the public redirect is served to
+    # browsers and is intentionally kept out of the OpenAPI spec. It is last so
+    # its root-level `/<code>` rule cannot shadow an /api route.
+    app.register_blueprint(redirect_bp)
 
 
 def _register_shell_context(app: Flask) -> None:

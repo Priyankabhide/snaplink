@@ -1,0 +1,61 @@
+"""The public redirect: `GET /{code}`.
+
+A plain Flask blueprint, not a flask-smorest one, and so deliberately absent
+from the OpenAPI spec: the dashboard never calls this, browsers do. Keeping it
+out means it never appears in the generated frontend types.
+
+Rule evaluation and click recording arrive in step 4 — this is the plain
+default_url redirect plus the guards.
+"""
+
+from datetime import UTC, datetime
+
+from flask import Blueprint, Response, abort, redirect, render_template_string
+from sqlalchemy import select
+
+from app.extensions import db
+from app.models import Link
+from app.models.link import SAFETY_BLOCKED
+
+bp = Blueprint("redirect", __name__)
+
+_INTERSTITIAL = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Link blocked</title></head>
+<body style="font-family:system-ui;max-width:38rem;margin:4rem auto;padding:0 1rem">
+<h1>This link has been blocked</h1>
+<p>Its destination was flagged as potentially malicious, so we are not sending
+you there.</p>
+<p style="color:#666">Code: {{ code }}</p>
+</body></html>
+"""
+
+
+@bp.get("/<string:code>")
+def follow(code: str) -> Response:
+    link = db.session.scalar(select(Link).where(Link.code == code))
+
+    if link is None:
+        abort(404)
+
+    if not link.is_active:
+        # 410 Gone, not 404: the code was real and the owner turned it off.
+        abort(410)
+
+    if link.expires_at is not None and link.expires_at <= datetime.now(UTC):
+        abort(410)
+
+    if link.safety_status == SAFETY_BLOCKED:
+        # An interstitial rather than a bare 403, so a human sees why.
+        # render_template_string autoescapes, so `code` cannot inject markup even
+        # if a code were ever stored that bypassed alias validation.
+        return Response(
+            render_template_string(_INTERSTITIAL, code=code), status=403, mimetype="text/html"
+        )
+
+    # 302, never 301. The destination is dynamic: a 301 is cached by the browser
+    # indefinitely, so the first visitor's outcome would be pinned for them and
+    # later changes to the link or its rules would have no effect. no-store keeps
+    # every visit a real decision.
+    response = redirect(link.default_url, code=302)
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
