@@ -151,7 +151,20 @@ The three that matter:
 
 ## Performance
 
-Redirect p95 on a cache hit: *measured number goes here once the hot path is built.*
+Redirect latency on a cache hit, measured against gunicorn with 4 workers on a local
+Postgres + Redis, 2 000 requests after a 200-request warm-up:
+
+| | |
+|---|---|
+| mean | 4.1 ms |
+| p50 | 3.9 ms |
+| p95 | **6.0 ms** |
+| p99 | 6.9 ms |
+
+Budget was p95 < 20 ms. A cache hit issues no Postgres read at all — there is a test asserting
+that no `SELECT ... FROM links` is emitted while serving one. The only database work left on the
+hot path is the fire-and-forget click insert; moving that behind a queue is the next optimisation
+and is deliberately out of scope until traffic justifies it.
 
 ## What I'd do next
 

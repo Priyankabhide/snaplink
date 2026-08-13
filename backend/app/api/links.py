@@ -18,6 +18,7 @@ from app.schemas.link import (
     LinkSchema,
     LinkUpdateSchema,
 )
+from app.services import cache
 from app.services.codegen import MAX_CODE_ATTEMPTS, generate_code
 from app.services.ownership import get_owned_link
 
@@ -115,6 +116,10 @@ class Links(MethodView):
                 if requested:
                     abort(409, message="That alias is already taken")
                 continue  # generated code collided, try another
+
+            # A brand new code cannot be cached yet, but invalidating is cheap and
+            # keeps 'every write invalidates' true with no exceptions to remember.
+            cache.invalidate(link.code)
             return _serialize(link), 201
 
         abort(503, message="Could not allocate a unique code, please retry")
@@ -148,6 +153,7 @@ class LinkById(MethodView):
             link.safety_status = "pending"
 
         db.session.commit()
+        cache.invalidate(link.code)
         return _serialize(link, _click_count(link.id))
 
     @jwt_required()
@@ -156,6 +162,8 @@ class LinkById(MethodView):
     @blp.alt_response(404, description="No such link")
     def delete(self, link_id: int):
         link = get_owned_link(link_id, current_user.id)
+        code = link.code
         db.session.delete(link)
         db.session.commit()
+        cache.invalidate(code)
         return ""

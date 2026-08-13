@@ -18,6 +18,7 @@ from app.schemas.rule import (
     SimulateResultSchema,
     SimulateSchema,
 )
+from app.services import cache
 from app.services.ownership import get_owned_link, get_owned_rule
 from app.services.reorder import reorder_rules
 from app.services.router import VisitorContext, resolve_destination
@@ -72,6 +73,7 @@ class LinkRules(MethodView):
             db.session.rollback()
             abort(409, message="Rule priority collided, please retry")
 
+        cache.invalidate_link_id(link_id)
         return rule, 201
 
 
@@ -91,6 +93,7 @@ class RuleById(MethodView):
                 setattr(rule, field, data[field])
 
         db.session.commit()
+        cache.invalidate_link_id(rule.link_id)
         return rule
 
     @jwt_required()
@@ -104,8 +107,10 @@ class RuleById(MethodView):
         by priority and never assumes the values are contiguous.
         """
         rule = get_owned_rule(rule_id, current_user.id)
+        link_id = rule.link_id
         db.session.delete(rule)
         db.session.commit()
+        cache.invalidate_link_id(link_id)
         return ""
 
 

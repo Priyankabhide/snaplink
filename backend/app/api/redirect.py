@@ -6,12 +6,17 @@ out means it never appears in the generated frontend types.
 
 The hot path, in order:
 
-1. load the link and its rules  (Redis caching lands in step 6)
+1. `GET link:{code}` from Redis. Hit → deserialise. Miss → read Postgres, compile
+   the link+rules blob, `SETEX` it.
 2. guards: inactive → 410 · expired → 410 · blocked → 403 interstitial
 3. build the visitor context: UA → device/os, country header, Referer host, now
 4. evaluate rules in priority order — FIRST MATCH WINS, else default_url
 5. record the click, fire-and-forget, never blocking or failing the redirect
 6. 302 + Location + Cache-Control: no-store, private
+
+**On a cache hit this reads no Postgres at all.** It still *writes* one click row,
+which is the only database work left on the hot path; moving that behind a queue
+is the documented next optimisation and is deliberately out of scope.
 """
 
 from datetime import UTC, datetime
@@ -23,6 +28,7 @@ from sqlalchemy.orm import selectinload
 from app.extensions import db
 from app.models import Link
 from app.models.link import SAFETY_BLOCKED
+from app.services import cache
 from app.services.clicks import record_click
 from app.services.router import resolve_destination
 from app.services.visitor import build_visitor_context
@@ -40,13 +46,30 @@ you there.</p>
 """
 
 
-@bp.get("/<string:code>")
-def follow(code: str) -> Response:
-    # selectinload so the rules arrive in one extra query rather than one per
-    # rule. Step 6 replaces this whole read with a single Redis GET.
+def _load(code: str) -> cache.CachedLink | None:
+    """Cache first, Postgres on a miss. Returns None if the code does not exist."""
+    cached = cache.get(code)
+    if cached is not None:
+        return cached
+
+    # selectinload so the rules arrive in one extra query rather than one per rule.
     link = db.session.scalar(
         select(Link).where(Link.code == code).options(selectinload(Link.rules))
     )
+    if link is None:
+        # Deliberately not cached. Negative caching would blunt a scan for valid
+        # codes, but rate limiting (step 7) is the right tool for that, and
+        # caching absence adds a second invalidation path on link creation.
+        return None
+
+    compiled = cache.CachedLink.from_model(link)
+    cache.set(compiled)
+    return compiled
+
+
+@bp.get("/<string:code>")
+def follow(code: str) -> Response:
+    link = _load(code)
 
     if link is None:
         abort(404)

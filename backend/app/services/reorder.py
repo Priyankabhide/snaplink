@@ -31,6 +31,7 @@ from sqlalchemy import select, update
 
 from app.extensions import db
 from app.models import Link, RoutingRule
+from app.services import cache
 
 
 def reorder_rules(link_id: int, rule_ids: Sequence[int]) -> list[RoutingRule]:
@@ -82,6 +83,10 @@ def reorder_rules(link_id: int, rule_ids: Sequence[int]) -> list[RoutingRule]:
         )
 
     db.session.commit()
+
+    # Easy one to forget: reordering changes no destination, only the order they
+    # are evaluated in — which is exactly what the cached blob encodes.
+    cache.invalidate_link_id(link_id)
 
     return list(
         db.session.scalars(
