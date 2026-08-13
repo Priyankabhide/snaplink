@@ -58,6 +58,15 @@ class BaseConfig:
     SAFE_BROWSING_API_KEY = os.environ.get("SAFE_BROWSING_API_KEY", "")
     RATE_LIMIT_CREATE = os.environ.get("RATE_LIMIT_CREATE", "30 per hour")
     RATE_LIMIT_REDIRECT = os.environ.get("RATE_LIMIT_REDIRECT", "600 per minute")
+    # Brute-force protection on the credential endpoints. Owed since step 2:
+    # argon2 makes each guess expensive for us as well as for the attacker, so an
+    # unlimited login endpoint is a CPU exhaustion vector, not just a password one.
+    RATE_LIMIT_LOGIN = os.environ.get("RATE_LIMIT_LOGIN", "10 per minute")
+    RATE_LIMIT_REGISTER = os.environ.get("RATE_LIMIT_REGISTER", "10 per hour")
+
+    # Resolve destination hostnames before accepting them. Disabled in tests so
+    # the suite never depends on DNS; literal-IP checks run either way.
+    SAFETY_RESOLVE_DNS = True
 
     # --- OpenAPI (flask-smorest) ---
     # This spec is the contract that generates the frontend's types via
@@ -80,6 +89,7 @@ class DevConfig(BaseConfig):
 class TestConfig(BaseConfig):
     TESTING = True
     TRUST_DEBUG_COUNTRY_HEADER = True
+    SAFETY_RESOLVE_DNS = False
     SQLALCHEMY_DATABASE_URI = os.environ.get("TEST_DATABASE_URL", "")
     # Rate limiting off in tests: it is stateful across cases and would make
     # unrelated assertions flaky. It gets its own dedicated tests instead.

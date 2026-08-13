@@ -1,11 +1,12 @@
 """Registration, login, and the current-user endpoint."""
 
+from flask import current_app
 from flask.views import MethodView
 from flask_jwt_extended import create_access_token, current_user, jwt_required
 from flask_smorest import Blueprint, abort
 from sqlalchemy.exc import IntegrityError
 
-from app.extensions import db
+from app.extensions import db, limiter
 from app.models import User
 from app.schemas.auth import LoginSchema, RegisterSchema, TokenSchema, UserSchema
 from app.security import needs_rehash, verify_password
@@ -20,6 +21,7 @@ blp = Blueprint(
 
 @blp.route("/register")
 class Register(MethodView):
+    @limiter.limit(lambda: current_app.config["RATE_LIMIT_REGISTER"])
     @blp.arguments(RegisterSchema)
     @blp.response(201, TokenSchema)
     @blp.alt_response(409, description="Email already registered")
@@ -43,6 +45,7 @@ class Register(MethodView):
 
 @blp.route("/login")
 class Login(MethodView):
+    @limiter.limit(lambda: current_app.config["RATE_LIMIT_LOGIN"])
     @blp.arguments(LoginSchema)
     @blp.response(200, TokenSchema)
     @blp.alt_response(401, description="Invalid credentials")

@@ -2,14 +2,14 @@
 
 import math
 
-from flask import current_app
+from flask import Response, current_app, request
 from flask.views import MethodView
-from flask_jwt_extended import current_user, jwt_required
+from flask_jwt_extended import current_user, get_jwt_identity, jwt_required
 from flask_smorest import Blueprint, abort
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.extensions import db
+from app.extensions import db, limiter
 from app.models import Click, Link
 from app.schemas.link import (
     LinkCreateSchema,
@@ -18,11 +18,21 @@ from app.schemas.link import (
     LinkSchema,
     LinkUpdateSchema,
 )
-from app.services import cache
+from app.services import cache, qr
 from app.services.codegen import MAX_CODE_ATTEMPTS, generate_code
 from app.services.ownership import get_owned_link
+from app.services.safety import screen_destination
 
 blp = Blueprint("links", "links", url_prefix="/api/links", description="Short links")
+
+
+def _rate_limit_key() -> str:
+    """Rate limit authenticated writes per user, not per IP.
+
+    Per-IP would let one abuser reset their budget by changing address, and would
+    make colleagues behind one NAT share a single allowance.
+    """
+    return get_jwt_identity() or request.remote_addr or "anonymous"
 
 
 def _short_url(code: str) -> str:
@@ -91,12 +101,18 @@ class Links(MethodView):
         }
 
     @jwt_required()
+    @limiter.limit(lambda: current_app.config["RATE_LIMIT_CREATE"], key_func=_rate_limit_key)
     @blp.arguments(LinkCreateSchema)
     @blp.response(201, LinkSchema)
     @blp.alt_response(409, description="Requested alias is already taken")
+    @blp.alt_response(422, description="Destination rejected by the safety screen")
     def post(self, data: dict):
         """Create a short link, with a generated base62 code or a custom alias."""
         requested = data.get("code")
+
+        verdict = screen_destination(data["default_url"])
+        if not verdict.allowed:
+            abort(422, message=f"Destination rejected: {verdict.reason}")
 
         # Insert-and-retry rather than check-then-insert: the unique index on
         # links.code is the only race-free authority on availability.
@@ -107,6 +123,7 @@ class Links(MethodView):
                 default_url=data["default_url"],
                 title=data.get("title"),
                 expires_at=data.get("expires_at"),
+                safety_status=verdict.status,
             )
             db.session.add(link)
             try:
@@ -144,13 +161,19 @@ class LinkById(MethodView):
         """Update title, destination, active flag or expiry. The code is immutable."""
         link = get_owned_link(link_id, current_user.id)
 
+        verdict = None
+        if "default_url" in data:
+            verdict = screen_destination(data["default_url"])
+            if not verdict.allowed:
+                abort(422, message=f"Destination rejected: {verdict.reason}")
+
         for field in ("default_url", "title", "is_active", "expires_at"):
             if field in data:
                 setattr(link, field, data[field])
 
         if "default_url" in data:
-            # A changed destination has not been screened yet. Step 7 rescans it.
-            link.safety_status = "pending"
+            # A changed destination inherits nothing from the old one: rescreen it.
+            link.safety_status = verdict.status
 
         db.session.commit()
         cache.invalidate(link.code)
@@ -167,3 +190,26 @@ class LinkById(MethodView):
         db.session.commit()
         cache.invalidate(code)
         return ""
+
+
+@blp.route("/<int:link_id>/qr.svg", methods=["GET"])
+@jwt_required()
+def link_qr(link_id: int):
+    """The link's QR code as SVG.
+
+    Encodes the **short URL**, never the destination — that is what makes a
+    printed code editable after the fact, and encoding default_url instead would
+    silently remove the entire feature.
+    """
+    link = get_owned_link(link_id, current_user.id)
+
+    return Response(
+        qr.svg(_short_url(link.code)),
+        mimetype="image/svg+xml",
+        headers={
+            # The image is stable, but the link behind it is not, and this is a
+            # per-owner resource served under auth.
+            "Cache-Control": "no-store, private",
+            "Content-Disposition": f'inline; filename="{link.code}.svg"',
+        },
+    )

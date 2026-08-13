@@ -21,11 +21,19 @@ is the documented next optimisation and is deliberately out of scope.
 
 from datetime import UTC, datetime
 
-from flask import Blueprint, Response, abort, redirect, render_template_string, request
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    current_app,
+    redirect,
+    render_template_string,
+    request,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.extensions import db
+from app.extensions import db, limiter
 from app.models import Link
 from app.models.link import SAFETY_BLOCKED
 from app.services import cache
@@ -68,6 +76,7 @@ def _load(code: str) -> cache.CachedLink | None:
 
 
 @bp.get("/<string:code>")
+@limiter.limit(lambda: current_app.config["RATE_LIMIT_REDIRECT"])
 def follow(code: str) -> Response:
     link = _load(code)
 

@@ -22,6 +22,7 @@ from app.services import cache
 from app.services.ownership import get_owned_link, get_owned_rule
 from app.services.reorder import reorder_rules
 from app.services.router import VisitorContext, resolve_destination
+from app.services.safety import screen_destination
 
 blp = Blueprint("rules", "rules", url_prefix="/api", description="Routing rules")
 
@@ -46,6 +47,12 @@ class LinkRules(MethodView):
     def post(self, data: dict, link_id: int):
         """Append a rule at the lowest priority (evaluated last)."""
         get_owned_link(link_id, current_user.id)
+
+        # A rule destination is a redirect target like any other, so it goes
+        # through the same SSRF screen as the link's default_url.
+        verdict = screen_destination(data["destination_url"])
+        if not verdict.allowed:
+            abort(422, message=f"Destination rejected: {verdict.reason}")
 
         # Lock the parent link row before reading MAX(priority). Without this,
         # two concurrent appends both read the same max and both try to insert
@@ -87,6 +94,11 @@ class RuleById(MethodView):
     def patch(self, data: dict, rule_id: int):
         """Update a rule's destination, conditions or active flag, but not its priority."""
         rule = get_owned_rule(rule_id, current_user.id)
+
+        if "destination_url" in data:
+            verdict = screen_destination(data["destination_url"])
+            if not verdict.allowed:
+                abort(422, message=f"Destination rejected: {verdict.reason}")
 
         for field in ("destination_url", "conditions", "is_active"):
             if field in data:
