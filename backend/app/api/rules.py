@@ -12,12 +12,14 @@ from app.extensions import db
 from app.models import Link, RoutingRule
 from app.schemas.rule import (
     RuleCreateSchema,
+    RuleOrderSchema,
     RuleSchema,
     RuleUpdateSchema,
     SimulateResultSchema,
     SimulateSchema,
 )
 from app.services.ownership import get_owned_link, get_owned_rule
+from app.services.reorder import reorder_rules
 from app.services.router import VisitorContext, resolve_destination
 
 blp = Blueprint("rules", "rules", url_prefix="/api", description="Routing rules")
@@ -105,6 +107,22 @@ class RuleById(MethodView):
         db.session.delete(rule)
         db.session.commit()
         return ""
+
+
+@blp.route("/links/<int:link_id>/rules/order")
+class RuleOrder(MethodView):
+    @jwt_required()
+    @blp.arguments(RuleOrderSchema)
+    @blp.response(200, RuleSchema(many=True))
+    @blp.alt_response(403, description="Not the owner")
+    @blp.alt_response(422, description="rule_ids is not exactly this link's rules")
+    def put(self, data: dict, link_id: int):
+        """Reorder a link's rules. Idempotent — send the whole list, in order.
+
+        PUT rather than PATCH because the body is the complete desired state.
+        """
+        get_owned_link(link_id, current_user.id)
+        return reorder_rules(link_id, data["rule_ids"])
 
 
 @blp.route("/links/<int:link_id>/simulate")

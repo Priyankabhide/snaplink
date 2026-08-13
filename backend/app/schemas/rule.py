@@ -114,6 +114,19 @@ class RuleSchema(Schema):
     is_active = fields.Boolean(dump_only=True)
 
 
+class RuleOrderSchema(Schema):
+    """The complete, ordered list of a link's rule ids.
+
+    Whole-list rather than "move rule X to position 3": the client already knows
+    the order it wants after a drag, and sending it entire makes the request
+    idempotent and removes any ambiguity about what happens to the other rules.
+    """
+
+    rule_ids = fields.List(
+        fields.Integer(), required=True, validate=validate.Length(min=1, max=200)
+    )
+
+
 class SimulateSchema(Schema):
     """A hypothetical visitor for the "preview as" panel."""
 

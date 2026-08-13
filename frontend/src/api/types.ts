@@ -561,6 +561,68 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/links/{link_id}/rules/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reorder a link's rules. Idempotent — send the whole list, in order.
+         * @description PUT rather than PATCH because the body is the complete desired state.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RuleOrder"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Rule"][];
+                    };
+                };
+                /** @description Not the owner */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description rule_ids is not exactly this link's rules */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["DEFAULT_ERROR"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/links/{link_id}/simulate": {
         parameters: {
             query?: never;
@@ -741,6 +803,9 @@ export interface components {
                 [key: string]: unknown;
             };
             is_active?: boolean;
+        };
+        RuleOrder: {
+            rule_ids: number[];
         };
         Simulate: {
             /** @default null */
